@@ -1,0 +1,460 @@
+{% extends "base.html" %}
+{% block title %}Modeling & Evaluation - Step 4{% endblock %}
+{% block content %}
+<div class="step-card">
+  <h2>🧠 Step 4: Modeling & Accuracy Evaluation</h2>
+  <p class="step-desc">
+    <b>Three-track comparison experiment:</b>
+    <span style="color:#D62728">Baseline</span> (human samples only) |
+    <span style="color:#9467bd">GenOnly</span> (generated samples only) |
+    <span style="color:#2CA02C">Combined</span> (human + generated mix)
+    &nbsp;—&nbsp; Test set is always split from human samples and never enters any training set.
+  </p>
+
+  <!-- ==================== Data Source Panel ==================== -->
+  <div class="result-box" style="margin-bottom:12px;padding:12px">
+    <h3 style="margin:0 0 8px 0;font-size:1rem">📥 Data Sources</h3>
+    <p style="font-size:.8rem;color:#888;margin-bottom:10px">Step 4 can independently load CSV, not dependent on previous steps.</p>
+
+    <!-- Human samples -->
+    <div class="form-row">
+      <div class="form-group" style="flex:2">
+        <label>🧑 Human Sample CSV</label>
+        <div style="display:flex;gap:4px">
+          <input type="text" id="humanCsv" placeholder="F:\...\extracted_features.csv" style="flex:1">
+          <button type="button" class="btn btn-small" id="browseHumanBtn">🔍</button>
+          <button type="button" class="btn btn-small" style="background:#2e86c1;color:#fff" id="loadHumanBtn">📥 Load</button>
+        </div>
+      </div>
+      <div class="form-group" style="flex:1">
+        <label>🧪 Generated Sample CSV <small>(optional)</small></label>
+        <div style="display:flex;gap:4px">
+          <input type="text" id="genCsv" placeholder="...\generated_samples.csv" style="flex:1">
+          <button type="button" class="btn btn-small" id="browseGenBtn">🔍</button>
+          <button type="button" class="btn btn-small" style="background:#7b4ca8;color:#fff" id="loadGenBtn">📥 Load</button>
+        </div>
+      </div>
+    </div>
+    <div id="dsStatus" style="font-size:.8rem;margin-top:4px"></div>
+
+    <!-- Data summary -->
+    <div id="dsSummary" style="display:none;margin-top:8px;padding:8px 12px;background:#f0f4ff;border-radius:6px;font-size:.85rem">
+      <span id="dsSummaryText"></span>
+    </div>
+  </div>
+
+  <!-- ==================== Model Config ==================== -->
+  <div class="result-box" style="margin-bottom:12px;padding:12px">
+    <h3 style="margin:0 0 8px 0;font-size:1rem">⚙️ Training Configuration</h3>
+
+    <div class="form-row">
+      <div class="form-group">
+        <label>Model Type</label>
+        <select id="mtSelect">
+          <option value="rf">Random Forest</option>
+          <option value="dnn">DNN (PyTorch)</option>
+        </select>
+        <small id="mtHint">Robust & fast, automatic feature importance</small>
+      </div>
+      <div class="form-group">
+        <label>Test Set Ratio</label>
+        <input type="number" id="testSize" value="0.30" min="0.10" max="0.50" step="0.05">
+        <small>Randomly split from human samples</small>
+      </div>
+      <div class="form-group">
+        <label>Training Ratios</label>
+        <select id="trainRatios">
+          <option value="10,30,50">10% / 30% / 50%</option>
+          <option value="10,20,30,50,70,100">Full ratio test</option>
+          <option value="30">30% only</option>
+        </select>
+        <small>Sampling ratio from human training pool</small>
+      </div>
+    </div>
+
+    <!-- Feature selection -->
+    <div class="form-row">
+      <div class="form-group" style="flex:2">
+        <label>Feature Bands <small>(comma-separated, e.g. 5,7,11; empty=all)</small></label>
+        <input type="text" id="customBands" placeholder="Leave empty to use all bands, e.g.: 5,7,11">
+      </div>
+      <div class="form-group" style="flex:0 0 auto;display:flex;align-items:flex-end;padding-bottom:2px">
+        <label style="display:flex;align-items:center;gap:4px;cursor:pointer;white-space:nowrap">
+          <input type="checkbox" id="useTex" checked> <span>Include Textures</span>
+        </label>
+      </div>
+    </div>
+
+    <!-- RF params -->
+    <div class="form-row" id="rfParams">
+      <div class="form-group">
+        <label>RF Trees</label>
+        <input type="number" id="nEstimators" value="200" min="50" max="1000" step="50">
+      </div>
+    </div>
+
+    <!-- DNN params -->
+    <div class="form-row" id="dnnParams" style="display:none">
+      <div class="form-group">
+        <label>Epochs</label>
+        <input type="number" id="dnnEpochs" value="30" min="10" max="200" step="10">
+      </div>
+      <div class="form-group">
+        <label>Batch Size</label>
+        <input type="number" id="dnnBatch" value="16" min="8" max="128" step="8">
+      </div>
+    </div>
+
+    <!-- Output directory -->
+    <div class="form-row">
+      <div class="form-group" style="flex:2">
+        <label>📁 Output Directory <small>(models/charts/config save location)</small></label>
+        <div style="display:flex;gap:4px">
+          <input type="text" id="outDir" placeholder="Select output directory..." style="flex:1">
+          <button type="button" class="btn btn-small" id="browseOutBtn">📁 Select</button>
+        </div>
+      </div>
+    </div>
+
+    <button type="button" class="btn btn-primary" id="trainBtn" disabled>🏋️ Start Training</button>
+    <span id="trainHint" style="font-size:.8rem;color:#999;margin-left:8px">Please load human sample CSV first</span>
+
+    <div id="trainStatus" class="progress-bar" style="display:none;margin-top:10px">
+      <div class="progress-fill" id="trainFill" style="width:0%"></div>
+      <span class="progress-text" id="trainMsg"></span>
+    </div>
+  </div>
+
+  <!-- ==================== Results Area ==================== -->
+  <div id="trainResult" style="display:none">
+    <!-- Data summary banner -->
+    <div id="resultBanner" class="result-box" style="margin-bottom:10px;padding:10px 16px;font-size:.85rem;background:#eafaf1;border:1px solid #82e0aa">
+      <span id="resultBannerText"></span>
+    </div>
+
+    <!-- Output files -->
+    <div id="savedFilesBox" class="result-box" style="margin-bottom:10px;padding:10px 16px;display:none;font-size:.82rem;background:#fef9e7;border-color:#f9e79f">
+      <strong>📂 Saved to output directory:</strong>
+      <div id="savedFilesList"></div>
+    </div>
+
+    <!-- Tab switching -->
+    <div style="display:flex;gap:0;margin-bottom:8px;flex-wrap:wrap">
+      <button class="btn" id="tabAcc" style="border-radius:4px 0 0 4px;background:#1a73e8;color:#fff;border:none;padding:6px 14px;cursor:pointer" onclick="switchResultTab('acc')">📊 Accuracy Compare</button>
+      <button class="btn" id="tabCm" style="border-radius:0;background:#e8ecf1;color:#333;border:1px solid #d0d5dd;padding:6px 14px;cursor:pointer" onclick="switchResultTab('cm')">🔢 Confusion Matrix</button>
+      <button class="btn" id="tabCr" style="border-radius:0;background:#e8ecf1;color:#333;border:1px solid #d0d5dd;padding:6px 14px;cursor:pointer" onclick="switchResultTab('cr')">📋 Classification Report</button>
+      <button class="btn" id="tabFi" style="border-radius:0;background:#e8ecf1;color:#333;border:1px solid #d0d5dd;padding:6px 14px;cursor:pointer" onclick="switchResultTab('fi')">⭐ Feature Importance</button>
+      <button class="btn" id="tabCurve" style="border-radius:0 4px 4px 0;background:#e8ecf1;color:#333;border:1px solid #d0d5dd;padding:6px 14px;cursor:pointer" onclick="switchResultTab('curve')">📈 Training Curve</button>
+    </div>
+
+    <!-- Accuracy table -->
+    <div id="panelAcc" class="result-box success">
+      <h3>✅ Accuracy Comparison — Baseline / GenOnly / Combined</h3>
+      <p style="font-size:.8rem;color:#666;margin-bottom:8px">
+        🟡 <b>Train N</b>=samples drawn from human training pool |
+        🟣 <b>Gen N</b>=generated samples used in training |
+        🔵 <b>Test set</b> always fixed from human samples, never enters any training.
+      </p>
+      <div id="accTable"></div>
+    </div>
+
+    <div id="panelCm" class="result-box" style="display:none">
+      <h3>🔢 Confusion Matrix (Combined model × independent test set)</h3>
+      <img id="cmImg" class="chart-img" style="max-width:100%">
+    </div>
+
+    <div id="panelCr" class="result-box" style="display:none">
+      <h3>📋 Classification Report</h3>
+      <div id="crTable"></div>
+    </div>
+
+    <div id="panelFi" class="result-box" style="display:none">
+      <h3>⭐ Feature Importance (Random Forest)</h3>
+      <img id="fiImg" class="chart-img" style="max-width:100%">
+    </div>
+
+    <div id="panelCurve" class="result-box" style="display:none">
+      <h3>📈 DNN Training Curve</h3>
+      <img id="curveImg" class="chart-img" style="max-width:100%">
+    </div>
+
+    <p style="margin-top:12px">👉 <a href="/step/5" class="btn btn-primary">Step 5: Results Report</a></p>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+// ========== Model type switching ==========
+document.getElementById('mtSelect').onchange = function() {
+  var isDnn = this.value === 'dnn';
+  document.getElementById('rfParams').style.display = isDnn ? 'none' : '';
+  document.getElementById('dnnParams').style.display = isDnn ? '' : 'none';
+  document.getElementById('mtHint').textContent = isDnn ? 'Slower training, requires PyTorch' : 'Robust & fast, automatic feature importance';
+};
+
+// ========== Result Tab switching ==========
+window.switchResultTab = function(t) {
+  ['Acc','Cm','Cr','Fi','Curve'].forEach(function(k) {
+    var tab = document.getElementById('tab'+k), panel = document.getElementById('panel'+k);
+    var isActive = k.toLowerCase() === t;
+    tab.style.cssText = 'padding:6px 14px;cursor:pointer;' +
+      (isActive ? 'background:#1a73e8;color:#fff;border:none;' : 'background:#e8ecf1;color:#333;border:1px solid #d0d5dd;');
+    panel.style.display = isActive ? '' : 'none';
+  });
+};
+
+// ========== File browse ==========
+document.getElementById('browseHumanBtn').onclick = async function() {
+  var r = await fetch('/api/utils/select_file?ext=csv'), d = await r.json();
+  if (d.ok && d.path) document.getElementById('humanCsv').value = d.path;
+};
+document.getElementById('browseGenBtn').onclick = async function() {
+  var r = await fetch('/api/utils/select_file?ext=csv'), d = await r.json();
+  if (d.ok && d.path) document.getElementById('genCsv').value = d.path;
+};
+document.getElementById('browseOutBtn').onclick = async function() {
+  var r = await fetch('/api/utils/select_dir'), d = await r.json();
+  if (d.ok && d.path) document.getElementById('outDir').value = d.path;
+};
+
+// ========== Data loading ==========
+var humanLoaded = false, genLoaded = false;
+
+document.getElementById('loadHumanBtn').onclick = function() {
+  var p = document.getElementById('humanCsv').value.trim();
+  if (!p) { alert('Please select human sample CSV path'); return; }
+  var btn = this, st = document.getElementById('dsStatus');
+  btn.disabled = true; btn.textContent = '...'; st.innerHTML = 'Loading...';
+  fetch('/api/step4/load_human', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({path:p})})
+    .then(function(r){return r.json()}).then(function(d) {
+      if (d.ok) {
+        humanLoaded = true;
+        st.innerHTML = '<span style="color:green">✅ Human samples: ' + d.valid_samples + ' items, ' + d.n_bands + ' bands, ' + Object.keys(d.classes).length + ' classes</span>';
+        showDsSummary();
+      } else {
+        st.innerHTML = '<span style="color:red">❌ ' + d.error + '</span>';
+      }
+      btn.disabled = false; btn.textContent = '📥 Load';
+    }).catch(function(e) {
+      st.innerHTML = '<span style="color:red">❌ ' + e.message + '</span>';
+      btn.disabled = false; btn.textContent = '📥 Load';
+    });
+};
+
+document.getElementById('loadGenBtn').onclick = function() {
+  var p = document.getElementById('genCsv').value.trim();
+  if (!p) { alert('Please select generated sample CSV path'); return; }
+  var btn = this, st = document.getElementById('dsStatus');
+  btn.disabled = true; btn.textContent = '...';
+  fetch('/api/step4/load_gen', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({path:p})})
+    .then(function(r){return r.json()}).then(function(d) {
+      if (d.ok) {
+        genLoaded = true;
+        st.innerHTML += ' <span style="color:#9467bd">✅ Generated samples: ' + d.valid_samples + ' items</span>';
+        showDsSummary();
+      } else {
+        st.innerHTML += ' <span style="color:red">❌ Generated samples: ' + d.error + '</span>';
+      }
+      btn.disabled = false; btn.textContent = '📥 Load';
+    }).catch(function(e) {
+      st.innerHTML += ' <span style="color:red">❌ ' + e.message + '</span>';
+      btn.disabled = false; btn.textContent = '📥 Load';
+    });
+};
+
+function showDsSummary() {
+  document.getElementById('dsSummary').style.display = '';
+  document.getElementById('dsSummaryText').innerHTML =
+    '<b>📋 Data Ready</b> &nbsp; ' +
+    (humanLoaded ? '🧑 Human samples ✅' : '🧑 Human samples ❌') +
+    ' &nbsp;|&nbsp; ' +
+    (genLoaded ? '🧪 Generated samples ✅' : '🧪 Generated samples — (not loaded)') +
+    (genLoaded ? ' &nbsp;—&nbsp; Will run three-track comparison Baseline / GenOnly / Combined' :
+     ' &nbsp;—&nbsp; Only train Baseline mode');
+  checkReady();
+}
+
+function checkReady() {
+  var ready = humanLoaded;
+  document.getElementById('trainBtn').disabled = !ready;
+  document.getElementById('trainHint').textContent = ready ?
+    (genLoaded ? '✅ Ready — Three-track comparison' : '✅ Ready — Human samples only (no generated)') :
+    '⚠️ Please load human sample CSV first';
+}
+
+// ========== Training ==========
+document.getElementById('trainBtn').onclick = function() {
+  var btn = this, bar = document.getElementById('trainStatus'),
+      fill = document.getElementById('trainFill'), msg = document.getElementById('trainMsg');
+
+  var ratiosStr = document.getElementById('trainRatios').value;
+  var payload = {
+    model_type: document.getElementById('mtSelect').value,
+    test_size: parseFloat(document.getElementById('testSize').value),
+    use_texture: document.getElementById('useTex').checked,
+    n_estimators: parseInt(document.getElementById('nEstimators').value),
+    dnn_epochs: parseInt(document.getElementById('dnnEpochs').value),
+    dnn_batch_size: parseInt(document.getElementById('dnnBatch').value),
+    custom_bands: document.getElementById('customBands').value.trim(),
+    out_dir: document.getElementById('outDir').value.trim(),
+    ratios: ratiosStr.split(',').map(function(s){return parseInt(s)/100;})
+  };
+
+  btn.disabled = true; btn.textContent = 'Training...';
+  bar.style.display = 'block'; fill.style.width = '0%'; msg.textContent = 'Initializing...';
+
+  var poll = setInterval(function() {
+    fetch('/api/progress').then(function(r){return r.json()}).then(function(d) {
+      if (d && d.step === 'train' && d.total > 0) {
+        fill.style.width = (d.current / d.total * 100) + '%';
+        msg.textContent = d.message;
+      }
+    }).catch(function(){});
+  }, 500);
+
+  fetch('/api/train', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(payload)})
+    .then(function(r){return r.json()}).then(function(d) {
+      clearInterval(poll);
+      bar.style.display = 'none';
+      btn.disabled = false; btn.textContent = '🏋️ Start Training';
+      if (!d.ok) {
+        document.getElementById('trainResult').style.display = 'block';
+        document.getElementById('accTable').innerHTML = '<p class="error">❌ ' + (d.error||'Unknown error') + '</p>';
+        return;
+      }
+      renderResults(d);
+    }).catch(function(e) {
+      clearInterval(poll);
+      bar.style.display = 'none';
+      btn.disabled = false; btn.textContent = '🏋️ Start Training';
+      document.getElementById('trainResult').style.display = 'block';
+      document.getElementById('accTable').innerHTML = '<p class="error">❌ Request failed: ' + e.message + '</p>';
+    });
+};
+
+// ========== Render results ==========
+function renderResults(d) {
+  // Banner
+  if (d.data_info) {
+    var info = d.data_info;
+    document.getElementById('resultBanner').style.display = '';
+    var bandInfo = info.bands_used && info.bands_used.length > 0 ?
+      '[' + info.bands_used.join(', ') + ']' : 'all';
+    document.getElementById('resultBannerText').innerHTML =
+      '<b>' + info.model_type + '</b> | ' +
+      'Human ' + info.n_human + ' samples + Generated ' + info.n_gen + ' samples | ' +
+      info.n_bands + ' bands(' + bandInfo + ') → ' + info.n_features + ' features' +
+      (info.use_texture ? ' (with texture)' : ' (no texture)') + ' | ' +
+      info.n_classes + ' classes | ' +
+      'Train pool ' + info.n_train_pool + ' | Test set ' + info.n_test;
+  }
+
+  // Output files
+  if (d.saved_files && d.saved_files.length > 0) {
+    document.getElementById('savedFilesBox').style.display = '';
+    document.getElementById('savedFilesList').innerHTML = d.saved_files.map(function(f) {
+      var name = f.split(/[\\\\/]/).pop();
+      var icon = f.endsWith('.pkl') ? '🧠' : f.endsWith('.json') ? '📝' : '🖼️';
+      return '<div style="margin:2px 0">' + icon + ' <code>' + name + '</code></div>';
+    }).join('');
+  }
+
+  // Accuracy table
+  if (d.results && d.results.length > 0) {
+    var hasGen = d.results[0].genonly_oa != null;
+    var th = '<tr><th>Seed Ratio</th><th>Train N<br>(Human)</th><th>Gen N</th>' +
+      '<th style="color:#D62728">Baseline OA</th><th style="color:#D62728">Baseline K</th>';
+    if (hasGen) {
+      th += '<th style="color:#9467bd">GenOnly OA</th><th style="color:#9467bd">GenOnly K</th>';
+    }
+    th += '<th style="color:#2CA02C;font-weight:bold">Combined OA</th><th style="color:#2CA02C">Combined K</th>';
+    th += '<th style="color:#2CA02C;font-weight:bold">ΔOA</th></tr>';
+    var rows = d.results.map(function(r) {
+      var s = '<tr><td>' + Math.round(r.ratio * 100) + '%</td><td>' + r.n_train + '</td><td>' + r.n_gen + '</td>';
+      s += '<td style="color:#D62728">' + fmtOA(r.baseline_oa) + '</td>';
+      s += '<td style="color:#D62728">' + fmtK(r.baseline_kappa) + '</td>';
+      if (hasGen) {
+        s += '<td style="color:#9467bd">' + fmtOA(r.genonly_oa) + '</td>';
+        s += '<td style="color:#9467bd">' + fmtK(r.genonly_kappa) + '</td>';
+      }
+      s += '<td style="font-weight:bold;color:#2CA02C">' + fmtOA(r.combined_oa) + '</td>';
+      s += '<td style="color:#2CA02C">' + fmtK(r.combined_kappa) + '</td>';
+      s += '<td style="font-weight:bold;color:'+(r.delta_oa>0?'#2CA02C':(r.delta_oa===0?'#888':'#D62728'))+'">'+(r.delta_oa!=null?(r.delta_oa>0?'+':'')+(r.delta_oa*100).toFixed(2)+'%':'—')+'</td></tr>';
+      return s;
+    }).join('');
+    document.getElementById('accTable').innerHTML =
+      '<table class="data-table">' + th + rows + '</table>' +
+      '<p style="font-size:.8rem;color:#888;margin-top:4px">Test set fixed: ' + (d.results[0].n_test || '?') + ' samples (human only)</p>';
+    if (d.chart_accuracy) {
+      document.getElementById('accTable').innerHTML +=
+        '<div class="section-title">📊 Accuracy Trend</div>' +
+        '<img src="data:image/png;base64,' + d.chart_accuracy + '" class="chart-img" style="max-width:100%">';
+    }
+  }
+
+  function fmtOA(v) { return v != null ? (v * 100).toFixed(2) + '%' : '-'; }
+  function fmtK(v) { return v != null ? v.toFixed(4) : '-'; }
+
+  if (d.chart_confusion) document.getElementById('cmImg').src = 'data:image/png;base64,' + d.chart_confusion;
+
+  if (d.classification_report) {
+    var cr = d.classification_report, keys = d.class_names || [];
+    var crRows = '<tr><th>Class</th><th>Precision</th><th>Recall</th><th>F1-Score</th><th>Support</th></tr>';
+    keys.forEach(function(ck) {
+      var c = cr[ck];
+      if (c) {
+        crRows += '<tr><td><b>' + ck + '</b></td>' +
+          '<td>' + pct(c.precision) + '</td><td>' + pct(c.recall) + '</td>' +
+          '<td>' + pct(c['f1-score']) + '</td><td>' + (c.support||'-') + '</td></tr>';
+      }
+    });
+    if (cr['accuracy'] != null) {
+      crRows += '<tr style="font-weight:bold;background:#f0f4ff"><td>Accuracy</td><td colspan="3">' + pct(cr['accuracy']) + '</td><td>' + (cr['macro avg']?cr['macro avg'].support:'') + '</td></tr>';
+    }
+    if (cr['macro avg']) {
+      crRows += '<tr style="background:#f8f8f8"><td>Macro Avg</td>' +
+        '<td>' + pct(cr['macro avg'].precision) + '</td><td>' + pct(cr['macro avg'].recall) + '</td>' +
+        '<td>' + pct(cr['macro avg']['f1-score']) + '</td><td>' + cr['macro avg'].support + '</td></tr>';
+    }
+    if (cr['weighted avg']) {
+      crRows += '<tr style="background:#f8f8f8"><td>Weighted Avg</td>' +
+        '<td>' + pct(cr['weighted avg'].precision) + '</td><td>' + pct(cr['weighted avg'].recall) + '</td>' +
+        '<td>' + pct(cr['weighted avg']['f1-score']) + '</td><td>' + cr['weighted avg'].support + '</td></tr>';
+    }
+    document.getElementById('crTable').innerHTML = '<table class="data-table">' + crRows + '</table>';
+  }
+  function pct(v) { return v != null ? (v * 100).toFixed(2) + '%' : '-'; }
+
+  if (d.chart_feature_importance) {
+    document.getElementById('fiImg').src = 'data:image/png;base64,' + d.chart_feature_importance;
+    document.getElementById('tabFi').style.display = '';
+  } else { document.getElementById('tabFi').style.display = 'none'; }
+
+  if (d.chart_training_curve) {
+    document.getElementById('curveImg').src = 'data:image/png;base64,' + d.chart_training_curve;
+    document.getElementById('tabCurve').style.display = '';
+  } else { document.getElementById('tabCurve').style.display = 'none'; }
+
+  document.getElementById('trainResult').style.display = 'block';
+  switchResultTab('acc');
+}
+
+// ========== Initialize: check previous step status ==========
+fetch('/api/report').then(function(r){return r.json()}).then(function(d) {
+  if (d.ok && d.report && d.report.step1 && !humanLoaded && !genLoaded) {
+    var r = d.report;
+    var parts = [];
+    if (r.step1) parts.push('📦 Step1: ' + (r.step1.valid_samples||'?') + ' samples, ' + (r.step1.total_bands||'?') + ' bands');
+    if (r.step2 && r.step2.n_combos > 0) parts.push('📊 Step2: ' + r.step2.n_combos + ' combinations evaluated');
+    if (r.step3 && r.step3.n_generated > 0) parts.push('🤖 Step3: ' + r.step3.n_generated + ' samples generated');
+    if (parts.length > 0) {
+      document.getElementById('dsStatus').innerHTML = '<span style="color:#2e86c1">ℹ️ Previous step data detected: ' + parts.join(' | ') + '. You can train directly or load CSV independently.</span>';
+      humanLoaded = !!r.step1;
+      if (r.step3 && r.step3.n_generated > 0) genLoaded = true;
+      checkReady();
+    }
+  }
+}).catch(function(){});
+</script>
+{% endblock %}

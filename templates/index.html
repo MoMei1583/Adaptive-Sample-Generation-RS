@@ -1,0 +1,35 @@
+{% extends "base.html" %}
+{% block title %}Home{% endblock %}
+{% block content %}
+<div class="hero">
+  <h1>🌍 Remote Sensing Automatic Sample Generation Strategy Platform</h1>
+  <p class="hero-sub">Based on Sentinel-2 single-temporal imagery · OIF + J-M band optimization · Mahalanobis distance spatial sampling · RF/DNN classification evaluation</p>
+  <div class="steps-grid">
+    <a href="/step/1" class="step-box">
+      <span class="step-num">①</span>
+      <strong>Data Upload & Feature Extraction</strong>
+      <small>Upload imagery + samples, extract spectral and texture features</small>
+    </a>
+    <a href="/step/2" class="step-box">
+      <span class="step-num">②</span>
+      <strong>Band Combination Evaluation</strong>
+      <small>OIF + J-M exhaustive optimization, find optimal 3-band combination</small>
+    </a>
+    <a href="/step/3" class="step-box">
+      <span class="step-num">③</span>
+      <strong>Automatic Sample Generation</strong>
+      <small>Mahalanobis distance spatial constraint, generate synthetic samples</small>
+    </a>
+    <a href="/step/4" class="step-box">
+      <span class="step-num">④</span>
+      <strong>Modeling & Evaluation</strong>
+      <small>RF / DNN three-track accuracy comparison</small>
+    </a>
+    <a href="/step/5" class="step-box">
+      <span class="step-num">⑤</span>
+      <strong>Results Report</strong>
+      <small>Summarize all steps, export final charts</small>
+    </a>
+  </div>
+</div>
+{% endblock %}

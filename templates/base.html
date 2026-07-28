@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>{% block title %}Remote Sensing Automatic Sample Generation Strategy{% endblock %}</title>
+<link rel="stylesheet" href="/static/css/style.css">
+{% block head %}{% endblock %}
+</head>
+<body>
+<nav class="navbar">
+  <div class="nav-brand">🌍 Automatic Sample Generation Strategy Platform</div>
+  <div class="nav-steps">
+    <a href="/step/1" class="nav-link" id="nav-step1">① Upload &amp; Extract</a>
+    <a href="/step/2" class="nav-link" id="nav-step2">② Band Evaluation</a>
+    <a href="/step/3" class="nav-link" id="nav-step3">③ Sample Generation</a>
+    <a href="/step/4" class="nav-link" id="nav-step4">④ Modeling &amp; Evaluation</a>
+    <a href="/step/5" class="nav-link" id="nav-step5">⑤ Results Report</a>
+  </div>
+</nav>
+
+<main class="container">
+{% block content %}{% endblock %}
+</main>
+
+<footer class="footer">
+  <small>Based on Sentinel-2 single-temporal imagery · OIF + J-M band optimization · RF/DNN classification evaluation</small>
+</footer>
+
+<script src="/static/js/main.js"></script>
+{% block scripts %}{% endblock %}
+</body>
+</html>

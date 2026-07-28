@@ -1,0 +1,82 @@
+{% extends "base.html" %}
+{% block title %}Data Upload - Step 1{% endblock %}
+{% block content %}
+<div class="step-card">
+  <h2>📁 Step 1: Data Upload</h2>
+  <p class="step-desc">
+    Upload Sentinel-2 multi-band remote sensing imagery (.tif) and sample point vector file (.shp),
+    the system will automatically read band information and sample class distribution.
+  </p>
+
+  <form id="uploadForm" enctype="multipart/form-data">
+    <div class="form-group">
+      <label>🔹 Remote Sensing Imagery (GeoTIFF)</label>
+      <input type="file" name="raster" accept=".tif,.tiff" required>
+      <small>Multi-band Sentinel-2 composite imagery (WGS84/UTM projection)</small>
+    </div>
+    <div class="form-group">
+      <label>🔹 Sample Point Vector (.shp)</label>
+      <input type="file" name="sample" accept=".shp,.zip" required>
+      <small>Requires accompanying .shx, .dbf, .prj files (can be packaged as .zip)</small>
+    </div>
+    <div class="form-group">
+      <label>🔹 Other Auxiliary Files (optional)</label>
+      <input type="file" name="aux" accept=".shx,.dbf,.prj,.cpg" multiple>
+      <small>.shx, .dbf, .prj and other shapefile auxiliary files</small>
+    </div>
+    <div class="form-row">
+      <div class="form-group">
+        <label>Class Field Name</label>
+        <input type="text" name="label_col" value="class" placeholder="class">
+      </div>
+      <div class="form-group">
+        <label>Max Bands</label>
+        <input type="number" name="max_bands" value="14" min="3" max="100">
+      </div>
+      <div class="form-group">
+        <label>Texture Window</label>
+        <input type="number" name="texture_window" value="3" min="1" max="15">
+      </div>
+    </div>
+    <button type="submit" class="btn btn-primary" id="uploadBtn">🚀 Upload & Load Data</button>
+  </form>
+
+  <div id="uploadResult" class="result-box" style="display:none;"></div>
+</div>
+{% endblock %}
+{% block scripts %}
+<script>
+document.getElementById('uploadForm').addEventListener('submit', async e => {
+  e.preventDefault();
+  const btn = document.getElementById('uploadBtn');
+  btn.disabled = true; btn.textContent = 'Loading...';
+  const formData = new FormData(e.target);
+  try {
+    const resp = await fetch('/api/upload', { method: 'POST', body: formData });
+    const data = await resp.json();
+    const box = document.getElementById('uploadResult');
+    box.style.display = 'block';
+    if (data.ok) {
+      box.className = 'result-box success';
+      box.innerHTML = `<h4>✅ Load Successful</h4>
+        <ul>
+          <li>Total Samples: ${data.data.total_samples}</li>
+          <li>Valid Samples: ${data.data.valid_samples}</li>
+          <li>Bands: ${data.data.total_bands}</li>
+          <li>Class Distribution: <pre>${JSON.stringify(data.data.classes, null, 2)}</pre></li>
+        </ul>
+        <p>Now go to <a href="/step/2">Step 2: Feature Extraction</a></p>`;
+    } else {
+      box.className = 'result-box error';
+      box.innerHTML = `<h4>❌ Load Failed</h4><pre>${data.error}</pre>`;
+    }
+  } catch(err) {
+    const box = document.getElementById('uploadResult');
+    box.style.display = 'block';
+    box.className = 'result-box error';
+    box.innerHTML = `<h4>❌ Request Error</h4><pre>${err.message}</pre>`;
+  }
+  btn.disabled = false; btn.textContent = '🚀 Upload & Load Data';
+});
+</script>
+{% endblock %}

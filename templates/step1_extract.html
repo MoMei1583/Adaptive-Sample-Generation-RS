@@ -1,0 +1,203 @@
+{% extends "base.html" %}
+{% block title %}Upload & Extract - Step 1{% endblock %}
+{% block content %}
+<div class="step-card">
+  <h2>📁 Step 1: Data Upload & Feature Extraction</h2>
+
+  <form id="uploadForm">
+    <div class="form-row">
+      <div class="form-group"><label>Remote Sensing Imagery Path</label><div style="display:flex;gap:4px"><input type="text" name="raster_path" id="rasterPath" placeholder="F:\...\composite_4326.tif" style="flex:1"><button type="button" class="btn btn-outline" id="browseRasterBtn" style="white-space:nowrap">🔍 Browse</button></div></div>
+      <div class="form-group"><label>Sample Vector Path</label><div style="display:flex;gap:4px"><input type="text" name="sample_path" id="samplePath" placeholder="F:\...\samples.shp" style="flex:1"><button type="button" class="btn btn-outline" id="browseSampleBtn" style="white-space:nowrap">🔍 Browse</button></div></div>
+    </div>
+    <div class="form-row">
+      <div class="form-group"><label>Texture Window (1=spectral only, 3=+texture)</label><input type="number" name="texture_window" value="3" min="1" max="15"></div>
+    </div>
+    <input type="hidden" name="label_col" id="labelCol" value="">
+    <input type="hidden" name="max_bands" value="0">
+    <div class="btn-row">
+      <button type="button" class="btn btn-outline" id="previewBtn">🔍 Preview Data</button>
+      <button type="submit" class="btn btn-primary" id="uploadBtn" disabled>🚀 Upload & Extract</button>
+    </div>
+    <p class="step-desc" style="font-size:.85rem;margin-top:4px;">
+      💡 Please <strong>preview data</strong> first, select the class field, then <strong>upload & extract</strong>.
+    </p>
+  </form>
+
+  <div id="previewBox" class="result-box" style="display:none;margin-top:12px;"></div>
+  <div id="categoryBox" class="result-box" style="display:none;margin-top:8px;"></div>
+
+  <div id="progressBox" style="display:none;margin-top:12px;">
+    <div class="progress-bar"><div class="progress-fill" id="progressFill"></div></div>
+    <p style="text-align:center;" id="progressText"></p>
+  </div>
+
+  <div id="uploadResult" class="result-box" style="display:none;"></div>
+  <div id="statsBox" class="result-box" style="display:none;margin-top:12px;"></div>
+</div>
+{% endblock %}
+{% block scripts %}
+<script>
+let pollTimer=null, candidatesData=null;
+
+function startProgress(){
+  const box=document.getElementById('progressBox'),fill=document.getElementById('progressFill');
+  box.style.display='block';fill.style.width='0%';fill.classList.add('indeterminate');
+  document.getElementById('uploadResult').style.display='none';
+  pollTimer=setInterval(async()=>{
+    try{const r=await fetch('/api/progress');const d=await r.json();
+      if(d&&d.total>0&&d.step){fill.classList.remove('indeterminate');
+        const pct=Math.round(d.current/d.total*100),cur=parseFloat(fill.style.width)||0;
+        if(pct>cur)fill.style.width=pct+'%';
+        document.getElementById('progressText').textContent=d.message||(pct+'%');
+        if(d.step==='done'){clearInterval(pollTimer);fill.style.width='100%';
+          setTimeout(()=>{box.style.display='none';fill.classList.add('indeterminate');},600);}
+    }}catch(e){}
+  },500);
+}
+
+// Browse buttons
+document.getElementById('browseRasterBtn').onclick = async function() {
+  var r = await fetch('/api/utils/select_file?ext=tif');
+  var d = await r.json();
+  if (d.ok && d.path) document.getElementById('rasterPath').value = d.path;
+};
+document.getElementById('browseSampleBtn').onclick = async function() {
+  var r = await fetch('/api/utils/select_file');
+  var d = await r.json();
+  if (d.ok && d.path) document.getElementById('samplePath').value = d.path;
+};
+
+// ── Preview ──
+document.getElementById('previewBtn').addEventListener('click',async()=>{
+  var rp = document.getElementById('rasterPath').value.trim();
+  var sp = document.getElementById('samplePath').value.trim();
+  if(!rp&&!sp)return alert('Please fill in paths');
+  const box=document.getElementById('previewBox');box.style.display='block';box.className='result-box';
+  box.innerHTML='<p>⏳ Reading metadata...</p>';
+  const catBox=document.getElementById('categoryBox');catBox.style.display='none';
+  try{
+    const resp=await fetch('/api/preview',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({raster_path:rp,sample_path:sp})});const data=await resp.json();
+    if(!data.ok){box.className='result-box error';box.innerHTML=`<pre>${data.error}</pre>`;return;}
+    let html='<h3>📋 Preview Results</h3>';
+
+    if(data.raster&&!data.raster.error){
+      html+=`<p>🛰️ <strong>Imagery:</strong> ${data.raster.bands} bands, ${data.raster.width}×${data.raster.height}, CRS:${data.raster.crs}</p>`;
+      if(data.raster.bands_info&&data.raster.bands_info.length>0){
+        html+='<details><summary>📊 Band Value Distribution (click to expand)</summary><table class="data-table"><tr><th>#</th><th>Band Name</th><th>Min</th><th>Max</th></tr>';
+        data.raster.bands_info.forEach(b=>{html+=`<tr><td>${b.index}</td><td>${b.name}</td><td>${b.min!=null?b.min:'-'}</td><td>${b.max!=null?b.max:'-'}</td></tr>`;});
+        html+='</table></details>';
+      }
+    }
+
+    // Vector field dropdown + distribution stats
+    if(data.samples&&!data.samples.error){
+      html+=`<p>📍 <strong>Vector:</strong> ${data.samples.total} features, ${data.samples.geom_type}, CRS:${data.samples.crs}</p>`;
+      if(data.samples.field_details){
+        html+='<details><summary>📋 Field List</summary><table class="data-table"><tr><th>Field Name</th><th>Type</th></tr>';
+        data.samples.field_details.forEach(f=>{html+=`<tr><td>${f.name}</td><td>${f.type}</td></tr>`;});
+        html+='</table></details>';
+      }
+      // Show field selection dropdown
+      candidatesData=data.samples.category_candidates||[];
+      if(candidatesData.length>0){
+        catBox.style.display='block';catBox.className='result-box';
+        let catHtml='<h4>🔍 Select Class Field</h4><select id="categorySelect" onchange="onCategoryChange()"><option value="">-- Please Select --</option>';
+        candidatesData.forEach(c=>{
+          catHtml+=`<option value="${c.field}">${c.field} (${c.unique} classes)</option>`;
+        });
+        catHtml+='</select><div id="catDist" style="margin-top:8px;"></div>';
+        catBox.innerHTML=catHtml;
+        document.getElementById('uploadBtn').disabled=true;
+        document.getElementById('labelCol').value='';
+      } else {
+        // No auto candidates, list all fields for selection
+        var allFields = data.samples.fields || [];
+        if(allFields.length>0){
+          catBox.style.display='block';catBox.className='result-box';
+          var catHtml='<h4>🔍 Select Class Field</h4><select id="categorySelect" onchange="onCategoryChange()"><option value="">-- Please Select --</option>';
+          allFields.forEach(function(f){
+            catHtml+='<option value="'+f+'">'+f+'</option>';
+          });
+          catHtml+='</select><div id="catDist" style="margin-top:8px;"></div>';
+          catBox.innerHTML=catHtml;
+          document.getElementById('uploadBtn').disabled=true;
+          document.getElementById('labelCol').value='';
+        }
+      }
+    }
+
+    // Extracted value preview
+    if(data.extracted_preview&&!data.extracted_preview.error){
+      const ep=data.extracted_preview;
+      html+=`<details open><summary>📌 Vector Point Extraction Preview (first ${ep.rows.length}/${ep.total_points} points)</summary>`;
+      html+='<div style="overflow-x:auto;"><table class="data-table"><tr>';
+      ep.columns.forEach(c=>{html+=`<th>${c}</th>`;});
+      html+='</tr>';
+      ep.rows.forEach(r=>{html+='<tr>';ep.columns.forEach(c=>{html+=`<td>${r[c]!=null?r[c]:'-'}</td>`;});html+='</tr>';});
+      html+='</table></div></details>';
+    }
+
+    box.className='result-box success';box.innerHTML=html;
+  }catch(err){box.className='result-box error';box.innerHTML=`<pre>${err.message}</pre>`;}
+});
+
+// ── Field selection change → show distribution ──
+async function onCategoryChange(){
+  const sel=document.getElementById('categorySelect').value;
+  if(!sel){document.getElementById('labelCol').value='';document.getElementById('uploadBtn').disabled=true;return;}
+  document.getElementById('labelCol').value=sel;
+  document.getElementById('uploadBtn').disabled=false;
+  // Quick read field distribution
+  try{
+    var sp = document.getElementById('samplePath').value.trim();
+    var p = {sample_path: sp, preview_field: sel};
+    const r = await fetch('/api/preview_field',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(p)});
+    const d=await r.json();
+    const distDiv=document.getElementById('catDist');
+    if(d.ok&&d.distribution){
+      let tbl='<table class="data-table"><tr><th>Value</th><th>Count</th></tr>';
+      d.distribution.forEach(i=>{tbl+=`<tr><td>${i.value}</td><td>${i.count}</td></tr>`;});
+      tbl+='</table>';
+      distDiv.innerHTML=tbl;
+    } else {distDiv.innerHTML=`<p style="color:red;">${d.error||'Read failed'}</p>`;}
+  }catch(e){}
+}
+
+// ── Upload ──
+document.getElementById('uploadForm').addEventListener('submit',async e=>{
+  e.preventDefault();const btn=document.getElementById('uploadBtn');
+  if(!document.getElementById('labelCol').value)return alert('Please preview and select class field first');
+  btn.disabled=true;btn.textContent='Processing...';startProgress();
+  var rp = document.getElementById('rasterPath').value.trim();
+  var sp = document.getElementById('samplePath').value.trim();
+  var tw = parseInt(document.querySelector('input[name="texture_window"]').value)||3;
+  var lc = document.getElementById('labelCol').value;
+  try{const resp=await fetch('/api/upload',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({raster_path:rp,sample_path:sp,texture_window:tw,label_col:lc})});const data=await resp.json();
+    clearInterval(pollTimer);document.getElementById('progressBox').style.display='none';
+    btn.disabled=false;btn.textContent='🚀 Upload & Extract';
+    const box=document.getElementById('uploadResult');box.style.display='block';
+    if(data.ok){box.className='result-box success';
+      box.innerHTML=`<h3>✅ Extraction Successful</h3><ul><li>Valid: ${data.extract_result.valid_samples}/${data.extract_result.total_samples}</li><li>Bands: ${data.extract_result.total_bands} (${data.extract_result.band_physical_names.join(', ')})</li><li>Class Field: ${data.extract_result.label_col||data.sample_info.label_col}</li><li>Classes: ${JSON.stringify(data.extract_result.classes)}</li></ul><button class="btn btn-outline" onclick="loadStats()">📊 View Statistics</button> <a href="/api/download/extracted" class="btn btn-small">📄 Download CSV</a> <a href="/api/download/extracted_shp" class="btn btn-small">🗺️ Download SHP</a><p>👉 <a href="/step/2">Step 2: Band Evaluation</a></p>`;}
+    else{box.className='result-box error';box.innerHTML=`<h3>❌ Failed</h3><pre>${data.error}</pre>`;}
+  }catch(err){clearInterval(pollTimer);document.getElementById('progressBox').style.display='none';
+    btn.disabled=false;btn.textContent='🚀 Upload & Extract';
+    const box=document.getElementById('uploadResult');box.style.display='block';box.className='result-box error';
+    box.innerHTML=`<pre>${err.message}</pre>`;}
+});
+
+async function loadStats(){
+  const box=document.getElementById('statsBox');box.style.display='block';box.className='result-box';
+  box.innerHTML='<p>⏳ Loading...</p>';
+  try{const r=await fetch('/api/statistics');const d=await r.json();
+    if(!d.ok){box.innerHTML=`<pre>${d.error}</pre>`;return;}
+    let html='<h3>📊 Statistics</h3>';const s=d.stats;
+    if(s.class_distribution){html+='<table class="data-table"><tr><th>Class</th><th>Count</th></tr>';
+      s.class_distribution.forEach(c=>{html+=`<tr><td>${c.class}</td><td>${c.count}</td></tr>`;});html+='</table>';}
+    if(s.chart_class_pie)html+=`<img src="data:image/png;base64,${s.chart_class_pie}" class="chart-img">`;
+    if(s.band_statistics){html+='<table class="data-table"><tr><th>Band</th><th>Mean</th><th>Std</th><th>Min</th><th>Max</th></tr>';
+      s.band_statistics.forEach(b=>{html+=`<tr><td>${b.band}</td><td>${b.mean}</td><td>${b.std}</td><td>${b.min}</td><td>${b.max}</td></tr>`;});html+='</table>';}
+    box.className='result-box success';box.innerHTML=html;
+  }catch(err){box.innerHTML=`<pre>${err.message}</pre>`;}
+}
+</script>
+{% endblock %}

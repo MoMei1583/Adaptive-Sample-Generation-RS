@@ -1,0 +1,301 @@
+{% extends "base.html" %}
+{% block head %}<script src="https://cdn.plot.ly/plotly-2.35.2.min.js"></script>{% endblock %}
+{% block title %}Band Evaluation - Step 2{% endblock %}
+{% block content %}
+<div class="step-card">
+  <h2>🔬 Step 2: Band Combination Evaluation (OIF + J-M)</h2>
+  <p>Exhaustively evaluate all band combinations, OIF + J-M jointly assess classification potential.</p>
+
+  <div style="margin-bottom:12px;">
+    <label style="display:block;font-weight:600;margin-bottom:4px;">📄 Feature CSV Path</label>
+    <div style="display:flex;gap:4px;align-items:center;">
+      <input type="text" id="csvPath" placeholder="F:\...\extracted_features.csv" style="flex:1;">
+      <button type="button" class="btn btn-outline" id="browseCsvBtn" style="white-space:nowrap">🔍 Browse</button>
+      <button type="button" class="btn btn-outline" id="loadCsvBtn">📥 Load CSV</button>
+    </div>
+  </div>
+  <div id="csvStatus" class="result-box" style="display:none;"></div>
+  <div id="dataStatus" class="result-box" style="display:none;"></div>
+
+  <form id="evalForm" style="margin-top:12px;">
+    <div class="form-row">
+      <div class="form-group">
+        <label>Combination Size (band count)</label>
+        <input type="number" name="combo_size" value="3" min="2" max="10">
+        <small>2=two-band, 3=three-band (classic), 4/5=higher dimensions</small>
+      </div>
+    </div>
+    <button type="submit" class="btn btn-primary" id="evalBtn" disabled title="Please load CSV first">🔍 Start Evaluation</button>
+    <span id="evalHint" style="color:#999;font-size:.8rem;margin-left:8px;">Please load CSV first</span>
+  </form>
+
+  <div id="evalStatus" class="progress-bar" style="display:none;">
+    <div class="progress-fill" id="evalFill" style="width:0%"></div>
+    <span class="progress-text" id="evalMsg">Calculating...</span>
+  </div>
+  <div id="evalResult" class="result-box" style="display:none;"></div>
+</div>
+{% endblock %}
+{% block scripts %}
+<script>
+(function() {
+  var btn = document.getElementById('loadCsvBtn');
+  if (!btn) return;
+  document.getElementById('browseCsvBtn').onclick = async function() {
+    var r = await fetch('/api/utils/select_file?ext=csv');
+    var d = await r.json();
+    if (d.ok && d.path) document.getElementById('csvPath').value = d.path;
+  };
+
+  btn.onclick = function() {
+    var p = document.getElementById('csvPath').value.trim();
+    if (!p) { alert('Please select or enter CSV path'); return; }
+    btn.disabled = true; btn.textContent = 'Loading...';
+    var st = document.getElementById('csvStatus');
+    st.style.display = 'block'; st.className = 'result-box'; st.innerHTML = '<p>Parsing CSV...</p>';
+    fetch('/api/load_features', { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({path: p}) })
+      .then(function(r) { return r.json(); })
+      .then(function(d) {
+        if (d.ok) {
+          st.className = 'result-box success';
+          st.innerHTML = '<p>✅ Success: ' + d.valid_samples + '/' + d.total_samples + ' samples, ' + d.total_bands + ' bands</p>';
+          var ds = document.getElementById('dataStatus');
+          ds.style.display = 'block'; ds.className = 'result-box success';
+          ds.innerHTML = '<h3>Data Loaded</h3><p>Bands: ' + d.band_names.join(', ') + '</p><p>✅ Ready to evaluate</p>';
+          document.getElementById('evalBtn').disabled = false;
+          document.getElementById('evalHint').textContent = '✅ Data ready';
+        } else {
+          st.className = 'result-box error'; st.innerHTML = '<p>❌ ' + d.error + '</p>';
+        }
+        btn.disabled = false; btn.textContent = '📥 Load CSV';
+      })
+      .catch(function(e) {
+        st.className = 'result-box error'; st.innerHTML = '<p>❌ ' + e.message + '</p>';
+        btn.disabled = false; btn.textContent = '📥 Load CSV';
+      });
+  };
+
+  var form = document.getElementById('evalForm');
+  if (!form) return;
+
+  form.onsubmit = function(e) {
+    e.preventDefault();
+    var evalBtn = document.getElementById('evalBtn');
+    var bar = document.getElementById('evalStatus');
+    var fill = document.getElementById('evalFill');
+    var msg = document.getElementById('evalMsg');
+    evalBtn.disabled = true; evalBtn.textContent = 'Evaluating...'; bar.style.display = 'block';
+    fill.style.width = '0%'; msg.textContent = 'Calculating...';
+
+    var fd = new FormData(e.target);
+    var payload = { combo_size: parseInt(fd.get('combo_size')) };
+
+    var poll = setInterval(function() {
+      fetch('/api/progress').then(function(r) { return r.json(); }).then(function(d) {
+        if (d && d.step === 'evaluate' && d.total > 0) {
+          fill.style.width = (d.current / d.total * 100) + '%';
+          msg.textContent = d.message;
+        }
+      }).catch(function() {});
+    }, 500);
+
+    fetch('/api/evaluate', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) })
+      .then(function(r) { return r.json(); })
+      .then(function(data) {
+        clearInterval(poll); bar.style.display = 'none'; evalBtn.disabled = false; evalBtn.textContent = '🔍 Start Evaluation';
+        var box = document.getElementById('evalResult'); box.style.display = 'block';
+
+        if (data.ok) {
+          box.className = 'result-box success';
+
+          window._evalData = data.full_results || [];
+          window._pairwise = data.pairwise || [];
+          window._sortBy = 'JM_6D_SpectralTexture';
+          window._pageSize = 5;
+          window._currentPage = 1;
+
+          window.renderTable = function() {
+            var sorted = window._evalData.slice().sort(function(a, b) {
+              return (b[window._sortBy] || 0) - (a[window._sortBy] || 0);
+            });
+            var tp = Math.ceil(sorted.length / window._pageSize);
+            if (window._currentPage > tp) window._currentPage = tp;
+            if (window._currentPage < 1) window._currentPage = 1;
+            var st = (window._currentPage - 1) * window._pageSize;
+            var pg = sorted.slice(st, st + window._pageSize);
+
+            var labels = { 'OIF_Score': 'OIF', 'JM_3D_Spectral': 'JM3D', 'JM_6D_SpectralTexture': 'JM6D' };
+            var rh = '<label style="margin-right:4px;">Sort:</label>';
+            for (var k in labels) {
+              rh += '<label style="margin-right:10px;"><input type="radio" name="sf" value="' + k + '" ' +
+                (window._sortBy === k ? 'checked' : '') +
+                ' onchange="window._sortBy=this.value;window._currentPage=1;window.renderTable();"> ' + labels[k] + '</label>';
+            }
+
+            var rows = '';
+            for (var i = 0; i < pg.length; i++) {
+              var r = pg[i];
+              rows += '<tr><td>' + (st + i + 1) + '</td><td>' + r.Band_Combination + '</td><td>' + r.OIF_Score + '</td><td>' + r.JM_3D_Spectral + '</td><td>' + r.JM_6D_SpectralTexture + '</td></tr>';
+            }
+
+            var ph = '';
+            if (tp > 1) {
+              ph = '<div style="margin-top:8px;text-align:center;">' +
+                '<button class="btn btn-small" onclick="window._currentPage=1;window.renderTable();" ' + (window._currentPage <= 1 ? 'disabled' : '') + '>First</button> ' +
+                '<button class="btn btn-small" onclick="window._currentPage--;window.renderTable();" ' + (window._currentPage <= 1 ? 'disabled' : '') + '>Prev</button> ' +
+                '<span style="margin:0 8px;">Page ' + window._currentPage + '/' + tp + '</span> ' +
+                '<button class="btn btn-small" onclick="window._currentPage++;window.renderTable();" ' + (window._currentPage >= tp ? 'disabled' : '') + '>Next</button> ' +
+                '<button class="btn btn-small" onclick="window._currentPage=tp;window.renderTable();" ' + (window._currentPage >= tp ? 'disabled' : '') + '>Last</button> ' +
+                '<span>Per page <input type="number" value="' + window._pageSize + '" min="5" max="100" style="width:55px;display:inline;" onchange="window._pageSize=parseInt(this.value)||5;window._currentPage=1;window.renderTable();"> items</span>' +
+                '</div>';
+            }
+
+            document.getElementById('tableArea').innerHTML =
+              '<h3>Results (' + (data.total_combos || sorted.length) + ' combinations)</h3>' +
+              '<div style="margin-bottom:8px;">' + rh + '</div>' +
+              '<div style="overflow-x:auto;"><table class="data-table"><tr><th>#</th><th>Bands</th><th>OIF</th><th>JM3D</th><th>JM6D</th></tr>' + rows + '</table></div>' + ph;
+          };
+
+          // ── Plotly scatter plot ──
+          window.renderScatter = function() {
+            var all = window._evalData;
+            var x3 = [], y3 = [], x6 = [], y6 = [], txt3 = [], txt6 = [];
+            for (var i = 0; i < all.length; i++) {
+              var r = all[i];
+              x3.push(r.OIF_Score); y3.push(r.JM_3D_Spectral);
+              x6.push(r.OIF_Score); y6.push(r.JM_6D_SpectralTexture);
+              var t = r.Band_Combination + '<br>OIF: ' + r.OIF_Score + '<br>JM3D: ' + r.JM_3D_Spectral + '<br>JM6D: ' + r.JM_6D_SpectralTexture;
+              txt3.push(t); txt6.push(t);
+            }
+
+            var top5 = all.slice().sort(function(a,b){ return (b.JM_6D_SpectralTexture||0)-(a.JM_6D_SpectralTexture||0); }).slice(0,5);
+            var colors = ['#e41a1c','#377eb8','#4daf4a','#984ea3','#ff7f00'];
+            var topX=[], topY6=[], topY3=[], topT=[];
+            for (var i=0;i<top5.length;i++) {
+              topX.push(top5[i].OIF_Score);
+              topY6.push(top5[i].JM_6D_SpectralTexture);
+              topY3.push(top5[i].JM_3D_Spectral);
+              topT.push('<b>#'+(i+1)+' '+top5[i].Band_Combination+'</b><br>OIF: '+top5[i].OIF_Score+'<br>JM3D: '+top5[i].JM_3D_Spectral+'<br>JM6D: '+top5[i].JM_6D_SpectralTexture+'<br>Improvement: '+top5[i].JM_Improvement);
+            }
+
+            var traces = [
+              // 1. Background 3D
+              { x: x3, y: y3, mode: 'markers', type: 'scatter', name: '3D Spectral',
+                marker: { color: '#4A90D9', size: 6, opacity: 0.55 },
+                text: txt3, hoverinfo: 'text', showlegend: true },
+              // 2. Background 6D
+              { x: x6, y: y6, mode: 'markers', type: 'scatter', name: '6D Spectral+Texture',
+                marker: { color: '#2171B5', size: 6, opacity: 0.55, symbol: 'triangle-up' },
+                text: txt6, hoverinfo: 'text', showlegend: true }
+            ];
+
+            // 3. Connecting lines using SVG shapes (always on top, not obscured by traces)
+            var shapes = [];
+            for (var i=0;i<top5.length;i++) {
+              shapes.push({
+                type: 'line',
+                x0: topX[i], y0: topY3[i],
+                x1: topX[i], y1: topY6[i],
+                line: { color: colors[i], width: 3, dash: 'solid' }
+              });
+            }
+
+            // 4. TOP5 JM3D points
+            traces.push({
+              x: topX, y: topY3, mode: 'markers', type: 'scatter', name: 'TOP5 JM3D',
+              marker: { color: colors, size: 10, opacity: 0.9, line: { color: 'white', width: 1 } },
+              hoverinfo: 'skip', showlegend: false
+            });
+
+            // 5. TOP5 JM6D squares (topmost layer)
+            traces.push({
+              x: topX, y: topY6, mode: 'markers+text', type: 'scatter', name: 'TOP5 JM6D',
+              marker: { color: 'white', size: 16, line: { color: colors, width: 3 }, symbol: 'square' },
+              text: topT, hoverinfo: 'text',
+              textfont: { size: 10, color: colors }, textposition: 'top right',
+              showlegend: false
+            });
+
+            var layout = {
+              shapes: shapes,
+              title: { text: 'Band Combination Evaluation: OIF vs J-M Distance', font: { size: 18 } },
+              xaxis: { title: { text: 'OIF Score', font: { size: 15 } }, tickfont: { size: 13 } },
+              yaxis: { title: { text: 'J-M Distance', font: { size: 15 } }, tickfont: { size: 13 } },
+              legend: { x: 1, y: 1, font: { size: 13 } },
+              hoverlabel: { font: { size: 13 } },
+              paper_bgcolor: 'white', plot_bgcolor: '#fafafa',
+              margin: { l: 60, r: 40, t: 50, b: 50 }
+            };
+            var config = { responsive: true, displaylogo: false, toImageButtonOptions: { format: 'png', filename: 'OIF_JM_scatter' } };
+            Plotly.newPlot('scatterPlot', traces, layout, config);
+          };
+
+          // ── Plotly bar chart ──
+          window.renderBar = function() {
+            var pw = window._pairwise;
+            if (!pw || pw.length === 0) return;
+            var labels=[], jm3=[], jm6=[];
+            for (var i=0;i<pw.length;i++) {
+              labels.push(pw[i].Class_Pair);
+              jm3.push(pw[i].JM_3D||0);
+              jm6.push(pw[i].JM_6D||0);
+            }
+            var traces = [
+              { x: labels, y: jm3, type: 'bar', name: '3D Spectral',
+                marker: { color: '#A0C4FF', line: { color: '#4A90D9', width: 1 } },
+                hovertemplate: '%{x}<br>JM3D: %{y:.4f}<extra></extra>' },
+              { x: labels, y: jm6, type: 'bar', name: '6D Spectral+Texture',
+                marker: { color: '#2171B5', line: { color: '#08306B', width: 1 } },
+                hovertemplate: '%{x}<br>JM6D: %{y:.4f}<extra></extra>' }
+            ];
+            var layout = {
+              title: { text: 'Class Pair Separability (3D vs 6D)', font: { size: 18 } },
+              xaxis: { title: { text: 'Class Pair', font: { size: 15 } }, tickfont: { size: 11 }, tickangle: -30 },
+              yaxis: { title: { text: 'J-M Distance', font: { size: 15 } }, tickfont: { size: 13 }, range: [0, 2.2] },
+              legend: { x: 1, y: 1, font: { size: 13 } },
+              hoverlabel: { font: { size: 13 } },
+              paper_bgcolor: 'white', plot_bgcolor: '#fafafa',
+              margin: { l: 60, r: 40, t: 50, b: 80 },
+              barmode: 'group'
+            };
+            var config = { responsive: true, displaylogo: false, toImageButtonOptions: { format: 'png', filename: 'JM_pairwise' } };
+            Plotly.newPlot('barPlot', traces, layout, config);
+          };
+
+          // ── Output HTML ──
+          var chartHtml = '';
+          chartHtml += '<div style="margin-top:24px;">';
+          chartHtml += '<h4>📈 Scatter: OIF vs J-M Distance (hover for details)</h4>';
+          chartHtml += '<p style="color:#666;font-size:.85rem;">Blue circles=3D spectral, blue triangles=6D spectral+texture. Colored squares=JM6D TOP5, dashed lines connect the same combination showing texture improvement. Hover any point to see band combination and scores.</p>';
+          chartHtml += '<div id="scatterPlot" style="width:100%;height:500px;"></div>';
+          chartHtml += '</div>';
+
+          chartHtml += '<div style="margin-top:24px;">';
+          chartHtml += '<h4>📊 Bar: Class Pair J-M Distance (hover for values)</h4>';
+          chartHtml += '<p style="color:#666;font-size:.85rem;">Light blue=3D spectral, dark blue=6D spectral+texture. Taller bars = better inter-class separability.</p>';
+          chartHtml += '<div id="barPlot" style="width:100%;height:450px;"></div>';
+          chartHtml += '</div>';
+
+          box.innerHTML = '<div id="tableArea"></div>' + chartHtml +
+            '<p style="margin-top:12px;"><a href="/step/3" class="btn">→ Step 3</a> <a href="/api/download/evaluation" class="btn btn-small">📥 Export CSV</a></p>';
+
+          window.renderTable();
+          window.renderScatter();
+          window.renderBar();
+
+        } else {
+          box.className = 'result-box error';
+          box.innerHTML = '<h3>❌ Evaluation Failed</h3><pre>' + (data.error || 'Unknown error') + '</pre>';
+        }
+      })
+      .catch(function(e) {
+        clearInterval(poll); bar.style.display = 'none'; evalBtn.disabled = false; evalBtn.textContent = '🔍 Start Evaluation';
+        var box = document.getElementById('evalResult'); box.style.display = 'block';
+        box.className = 'result-box error';
+        box.innerHTML = '<h3>❌ Request Failed</h3><pre>' + e.message + '</pre>';
+      });
+    return false;
+  };
+})();
+</script>
+{% endblock %}

@@ -1,0 +1,89 @@
+{% extends "base.html" %}
+{% block title %}Comprehensive Report - Step 5{% endblock %}
+{% block content %}
+<div class="step-card">
+  <h2>📊 Step 5: Comprehensive Results Report</h2>
+  <p>Aggregate all Step 1-4 results, export complete report.</p>
+  <div class="form-row" style="margin-bottom:12px">
+    <button id="loadReport" class="btn btn-success">📋 Generate Full Report</button>
+    <a href="/api/download/extracted" class="btn btn-small">📥 Feature CSV</a>
+    <a href="/api/download/generated" class="btn btn-small">📥 Generated CSV</a>
+  </div>
+  <div id="reportContent" class="result-box" style="display:none;"></div>
+  <div id="chartsArea" style="display:none;margin-top:12px"></div>
+</div>
+{% endblock %}
+{% block scripts %}
+<script>
+document.getElementById('loadReport').addEventListener('click', async()=>{
+  const btn=document.getElementById('loadReport');btn.disabled=true;btn.textContent='Generating...';
+  const box=document.getElementById('reportContent');box.style.display='block';
+  try{
+    const resp=await fetch('/api/report');const data=await resp.json();
+    if(!data.ok){box.className='result-box warning';box.innerHTML=`<p>⚠️ ${data.error||'Please complete all steps first'}</p>`;btn.disabled=false;btn.textContent='📋 Generate Full Report';return;}
+    const r=data.report;
+    let html='<h2>📋 Comprehensive Report</h2>';
+
+    // ── Step1 ──
+    html+='<div class="section-title">📁 Data Overview</div>';
+    if(r.step1){
+      html+=`<table class="data-table"><tr><th>Item</th><th>Value</th></tr>
+        <tr><td>Valid Samples</td><td>${r.step1.valid_samples} / ${r.step1.total_samples||'—'}</td></tr>
+        <tr><td>Band Count</td><td>${r.step1.total_bands||'—'}</td></tr>
+        <tr><td>Band Names</td><td>${(r.step1.band_physical_names||r.step1.band_names||[]).join(', ')||'—'}</td></tr>
+        <tr><td>Class Field</td><td>${r.step1.label_col||'—'}</td></tr></table>`;
+    } else html+='<p style="color:#999">⚠️ Step 1 not completed</p>';
+
+    // ── Step2 ──
+    html+='<div class="section-title">🔬 Band Evaluation</div>';
+    if(r.step2){
+      html+=`<table class="data-table"><tr><th>Item</th><th>Value</th></tr>
+        <tr><td>Evaluated Combinations</td><td>${r.step2.n_combos||0}</td></tr>
+        <tr><td>OIF Max</td><td>${r.step2.oif_max!=null?r.step2.oif_max.toFixed(4):'—'}</td></tr>
+        <tr><td>JM6D Max</td><td>${r.step2.jm6_max!=null?r.step2.jm6_max.toFixed(4):'—'}</td></tr>
+        <tr><td>Best Band Combination</td><td>${r.step2.best_combo||'—'}</td></tr></table>`;
+    } else html+='<p style="color:#999">⚠️ Step 2 not completed</p>';
+
+    // ── Step3 ──
+    html+='<div class="section-title">🤖 Sample Generation</div>';
+    if(r.step3){
+      var total=(r.step3.n_generated||0);
+      html+=`<p>Total Generated Samples: <b>${total}</b></p>`;
+      if(r.step3.per_class){
+        html+='<table class="data-table"><tr><th>Class</th><th>Generated</th><th>Avg MD</th></tr>';
+        r.step3.per_class.forEach(pc=>{
+          html+=`<tr><td>Class ${pc.class}</td><td>${pc.n_gen||0}</td><td>${pc.avg_dist!=null?pc.avg_dist.toFixed(4):'—'}</td></tr>`;
+        });
+        html+='</table>';
+      }
+      if(r.step3.saved_to) html+=`<p>📂 Output Directory: <code>${r.step3.saved_to}</code></p>`;
+      if(r.step3.csv_ok!=null) html+=`<p>${r.step3.csv_ok?'✅ Generated_Samples.csv exported':'⚠️ CSV export failed'}</p>`;
+    } else html+='<p style="color:#999">⚠️ Step 3 not completed</p>';
+
+    // ── Step4 ──
+    html+='<div class="section-title">🧠 Model Training</div>';
+    if(r.step4&&r.step4.length>0){
+      var best=r.step4.reduce((a,b)=>(a.combined_oa||0)>(b.combined_oa||0)?a:b);
+      var bestOA=(best.combined_oa!=null?(best.combined_oa*100).toFixed(2):'—');
+      var bestK=(best.combined_kappa!=null?best.combined_kappa.toFixed(4):'—');
+      var bestD=(best.delta_oa!=null?(best.delta_oa>0?'+':'')+(best.delta_oa*100).toFixed(2)+'%':'—');
+      html+=`<p>Experiment Groups: <b>${r.step4.length}</b> | Test Set Size: ${r.step4[0].n_test||'—'}</p>
+        <p>🏆 Best Combined OA: <b style="color:#2CA02C">${bestOA}%</b> (Kappa: ${bestK}, ΔOA: ${bestD})</p>`;
+      html+='<table class="data-table"><tr><th>Ratio</th><th>Train N</th><th>Gen N</th><th>Baseline OA</th><th>GenOnly OA</th><th>Combined OA</th><th>ΔOA</th></tr>';
+      r.step4.forEach(rr=>{
+        html+=`<tr><td>${Math.round(rr.ratio*100)}%</td><td>${rr.n_train}</td><td>${rr.n_gen||0}</td>
+          <td>${rr.baseline_oa!=null?(rr.baseline_oa*100).toFixed(2)+'%':'—'}</td>
+          <td>${rr.genonly_oa!=null?(rr.genonly_oa*100).toFixed(2)+'%':'—'}</td>
+          <td style="font-weight:bold">${rr.combined_oa!=null?(rr.combined_oa*100).toFixed(2)+'%':'—'}</td>
+          <td style="color:${rr.delta_oa>0?'#2CA02C':'#D62728'}">${rr.delta_oa!=null?(rr.delta_oa>0?'+':'')+(rr.delta_oa*100).toFixed(2)+'%':'—'}</td></tr>`;
+      });
+      html+='</table>';
+    } else html+='<p style="color:#999">⚠️ Step 4 not completed</p>';
+
+    html+='<p style="margin-top:16px"><em>Report Generated: '+new Date().toLocaleString()+'</em></p>';
+    box.className='result-box success';box.innerHTML=html;
+  }catch(err){box.className='result-box error';box.innerHTML=`<h3>❌ Request Failed</h3><pre>${err.message}</pre>`;}
+  btn.disabled=false;btn.textContent='📋 Generate Full Report';
+});
+</script>
+{% endblock %}
