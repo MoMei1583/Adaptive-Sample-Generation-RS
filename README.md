@@ -114,7 +114,7 @@ feature_importance_{ts}.png  training_curve_{ts}.png
 
 ## Reference
 
-*Self-Adaptive Remote Sensing Sample Generation Method for High-Dimensional Feature Purification: A Case Study of Complex Agro-Forest Ecosystems.* Guo et al., *Ecological Informatics* (ECOINF-D-26-02323).
+Zhang B, Wei P, He J, et al. Self-adaptive remote sensing sample generation method for high-dimensional feature purification: A case study of complex agro-forest ecosystems[J]. Ecological Informatics, 2026: 103972.
 
 ---
 
